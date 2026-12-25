@@ -4,7 +4,7 @@
 
 ## 0 · 两端编译准备
 
-先读 [进度](progress.md)。保留已有工程，不重新创建。优先复用已安装的 ESP-IDF，缺失时使用 [乐鑫安装管理器](https://dl.espressif.com/dl/eim/)。代码端使用 ESP-IDF 5.5.2，M2 解析到 ESP-SR 2.6.2 和 ESP-DL 3.3.13。实验端优先复现此组合，核对依赖后再提交锁文件。首次下载依赖需要联网，板端运行无需网络。
+先读 [进度](progress.md)。保留已有工程，不重新创建。两端使用 ESP-IDF 5.5.2，缺失时使用 [乐鑫安装管理器](https://dl.espressif.com/dl/eim/)。M2 使用仓库中的 [依赖锁文件](../firmware/speech/dependencies.lock)，包含 ESP-SR 2.6.2 和 ESP-DL 3.3.13。首次下载依赖需要联网，板端运行无需网络。
 
 在已激活的 ESP-IDF 终端，从仓库根目录开始：
 
@@ -78,7 +78,7 @@ idf.py partition-table
 idf.py -p COM7 flash monitor
 ```
 
-用完整 flash 写入分区表、应用和模型。看到 SPEECH_READY 后说“Hi 乐鑫”，看到 WAKE 后说“前进”，预期 CMD 1 FORWARD。每条口令单独唤醒，不接车。成功后保存环境版本，提交 speech/dependencies.lock 及经验证的必要默认配置，不提交生成的 sdkconfig 和模型。
+用完整 flash 写入分区表、应用和模型。看到 SPEECH_READY 后说“Hi 乐鑫”，看到 WAKE 后说“前进”，预期 CMD 1 FORWARD。每条口令单独唤醒，不接车。成功后保存环境版本，提交经验证的必要默认配置，不提交生成的 sdkconfig 和模型。
 
 ## 4 · 引导式验收
 
