@@ -1,10 +1,10 @@
 # 两台电脑的开发与同步
 
-代码端用 Qoder 编辑源码和文档，可执行 [电脑端回归](../firmware/README.md)。以下构建、烧录与带设备测试均在实验端执行。
+代码端用 Qoder 编辑源码和文档，执行 [电脑端回归](../firmware/README.md) 和固件构建。两端都能编译。仅实验端连接设备、检查串口、烧录和做实物测试。
 
-## 0 · 实验端准备
+## 0 · 两端编译准备
 
-先读 [进度](progress.md)。保留已有工程，不重新创建。优先复用已安装的 ESP-IDF，缺失时使用 [乐鑫安装管理器](https://dl.espressif.com/dl/eim/)。建议以 5.5.x 为首轮候选。M2 的清单限制为 IDF 5.4 至 6.0 之前、ESP-SR 2.6.x（至少 2.6.2）。只核对过接口，依赖求解和实机构建待验证。首次下载依赖需要联网，板端运行无需网络。
+先读 [进度](progress.md)。保留已有工程，不重新创建。优先复用已安装的 ESP-IDF，缺失时使用 [乐鑫安装管理器](https://dl.espressif.com/dl/eim/)。代码端使用 ESP-IDF 5.5.2，M2 解析到 ESP-SR 2.6.2 和 ESP-DL 3.3.13。实验端优先复现此组合，核对依赖后再提交锁文件。首次下载依赖需要联网，板端运行无需网络。
 
 在已激活的 ESP-IDF 终端，从仓库根目录开始：
 
@@ -19,6 +19,22 @@ xtensa-esp-elf-gcc --version
 ```
 
 工作区有改动时先协调，不直接拉取。以下 COM7 都是占位示例，替换为实测端口。仅首次进入每个工程时设置目标，重复 set-target 会重置现有配置。没有硬件时可分别构建两个工程，不执行 flash。
+
+### 代码端只编译
+
+在 PowerShell 中先点加载本机安装目录下的 `activate.ps1`（命令为点、空格、脚本路径）。在仓库根目录依次执行以下命令。M1 单独输出到已忽略的 local 目录，避免改变 M0 的默认配置。
+
+```powershell
+Set-Location firmware
+idf.py -D IDF_TARGET=esp32s3 build
+New-Item -ItemType Directory -Force local | Out-Null
+Set-Content local/m1.defaults 'CONFIG_CAR_AUDIO=y' -Encoding ascii
+idf.py -B local/m1 -D IDF_TARGET=esp32s3 -D "SDKCONFIG=$PWD/local/m1.sdkconfig" -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;$PWD/local/m1.defaults" build
+Set-Location speech
+idf.py -D IDF_TARGET=esp32s3 build
+```
+
+确认 M0 的 sdkconfig 未启用 CAR_AUDIO，M1 的独立配置启用该项。M2 的 build/flash_args 应包含模型分区。引脚为 -1 时只能做编译检查。下文的接线、串口与烧录步骤仅供实验端执行。
 
 ## 1 · M0，只连接开发板
 

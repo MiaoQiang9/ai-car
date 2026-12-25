@@ -4,7 +4,7 @@
 
 **当前只做第一阶段。** 让 ESP32-S3 在断网时通过 INMP441 听懂五条普通话口令，在电脑串口输出动作码。车保持原样，不接遥控器，不让电机动作。
 
-已提交 [板卡与单麦自检](firmware/main/main.c)、[离线语音识别](firmware/speech/main/speech.c) 和 [引导式验收工具](tools/acceptance.py)。电脑端逻辑测试已通过，两个 ESP-IDF 工程尚未构建、烧录或实测。下一步从 [实验端 M0](docs/development.md) 开始。
+已提交 [板卡与单麦自检](firmware/main/main.c)、[离线语音识别](firmware/speech/main/speech.c) 和 [引导式验收工具](tools/acceptance.py)。电脑端逻辑测试和两个 ESP-IDF 工程的 M0、M1、M2 构建均已通过。尚未烧录或实测。下一步从 [实验端 M0](docs/development.md) 开始。
 
 ## 换电脑后从这里开始
 
@@ -17,7 +17,7 @@ git status -sb
 ```
 
 1. 阅读 [协作规则](AGENTS.md) 和 [当前进度](docs/progress.md)，确认这台电脑的角色和第一项任务。
-2. **代码与文档端**使用 Qoder 编辑，运行 [电脑端回归](firmware/README.md)，依据实验端结果修正实现。
+2. **代码端**使用 Qoder 编辑，运行 [电脑端回归](firmware/README.md)，编译固件并依据实验端结果修正实现。烧录与硬件调试仅在实验端进行。
 3. **实验端**按 [环境与烧录流程](docs/development.md) 完成工具链检查和最小串口验证。拿到实物后先核对板子，再接麦克风。
 4. 将结果写进 [测试记录](docs/test-records.md)，更新进度并推送。下一台电脑按提交号继续。
 
