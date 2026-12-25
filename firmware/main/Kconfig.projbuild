@@ -1,0 +1,5 @@
+menu "AI Car"
+    config CAR_AUDIO
+        bool "M1: enable microphone probe after board check"
+        default n
+endmenu

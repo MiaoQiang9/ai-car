@@ -1,0 +1,16 @@
+menu "AI Car microphone pins"
+    config CAR_BCLK
+        int "INMP441 BCLK GPIO (-1 = unconfigured)"
+        range -1 48
+        default -1
+
+    config CAR_WS
+        int "INMP441 WS GPIO (-1 = unconfigured)"
+        range -1 48
+        default -1
+
+    config CAR_SD
+        int "INMP441 SD GPIO (-1 = unconfigured)"
+        range -1 48
+        default -1
+endmenu
