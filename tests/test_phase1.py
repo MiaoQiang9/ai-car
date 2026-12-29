@@ -109,6 +109,21 @@ class PhaseOne(unittest.TestCase):
             with out.open(encoding="utf-8-sig") as f:
                 self.assertEqual([r["result"] for r in csv.DictReader(f)], ["correct"] * 5)
 
+    def test_extra_before_idle_preserves_scores_and_next_round(self):
+        port = Mock()
+        group = [b"WAKE", *[e.encode() for e in a.EVENTS]]
+        port.readline.side_effect = [b"SPEECH_READY", *group, b"CMD 1 FORWARD", b"REJECT",
+                                     b"TIMEOUT", *group, b"TIMEOUT"]
+        with tempfile.TemporaryDirectory() as d, patch("builtins.input"), patch("builtins.print"), patch.object(a.random, "shuffle"):
+            out = Path(d) / "extras.csv"
+            a.run(port, out, 2, 0, series=True)
+            with out.open(encoding="utf-8-sig") as f:
+                rows = list(csv.reader(f))[1:]
+            self.assertEqual(rows[5:7], [["1", "TIMEOUT", "1", "unexpected"],
+                                         ["1", "TIMEOUT", "REJECT", "unexpected"]])
+            self.assertEqual([r[3] for r in rows].count("correct"), 10)
+            self.assertEqual(rows[-1][0], "2")
+
     def test_single_enter_and_stale_timeout(self):
         port = Mock()
         port.readline.side_effect = [b"SPEECH_READY", b"TIMEOUT", b"WAKE", *[e.encode() for e in a.EVENTS], b"TIMEOUT"]

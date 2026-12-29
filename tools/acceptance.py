@@ -90,11 +90,19 @@ def series_trial(port, plan, record, *, prompt=True):
         else:
             print("请说 → 小车小车", flush=True)
         deadline = time.monotonic() + 13
+        hard_limit = deadline + 47
         event = None
         while time.monotonic() < deadline:
             event = read_event(port)
             if expected is None and event == "TIMEOUT":
                 # A previous session may expire while awaiting a new wake.
+                event = None
+                continue
+            if expected == "TIMEOUT" and event not in (None, "TIMEOUT"):
+                record("TIMEOUT", event, "unexpected")
+                print("额外事件已记录 →", WORDS.get(event, event), "请继续保持安静。", flush=True)
+                if isinstance(event, int) or event == "WAKE":
+                    deadline = min(hard_limit, time.monotonic() + 13)
                 event = None
                 continue
             if event is not None:
@@ -107,10 +115,7 @@ def series_trial(port, plan, record, *, prompt=True):
         if expected is None:
             if event != "WAKE":
                 raise RuntimeError(f"唤醒前收到异常事件 {event}")
-        elif expected == "TIMEOUT":
-            if event != "TIMEOUT":
-                raise RuntimeError(f"等待待机时收到额外事件 {event}")
-        else:
+        elif expected != "TIMEOUT":
             if isinstance(event, int):
                 result = "correct" if event == expected else "wrong"
             else:
@@ -159,15 +164,19 @@ def run(port, output, rounds, noise_seconds, continuous=False, series=False):
             return
         if series:
             first = True
+            extras = Counter()
             for group in range(1, rounds + 1):
                 order = list(WORDS)
                 random.shuffle(order)
                 print(f"第 {group}/{rounds} 轮")
 
                 def record(expected, event, result):
-                    order.remove(expected)
-                    stats[expected][result] += 1
-                    writer.writerow([group, CODES[expected], event, result])
+                    if expected == "TIMEOUT":
+                        extras[WORDS.get(event, event)] += 1
+                    else:
+                        order.remove(expected)
+                        stats[expected][result] += 1
+                    writer.writerow([group, CODES.get(expected, expected), event, result])
                     f.flush()
 
                 while order:
@@ -177,6 +186,7 @@ def run(port, output, rounds, noise_seconds, continuous=False, series=False):
                     if not completed and before == len(order):
                         writer.writerow([group, "WAKE", "", "no_wake"])
                         f.flush()
+            print("待机前额外事件（单独统计）", dict(extras))
             plan = []
         for index, expected in enumerate(plan, 1):
             print(f"[{index}/{len(plan)}]", end=" ")
