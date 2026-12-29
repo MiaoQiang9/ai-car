@@ -78,8 +78,9 @@ def continuous_trial(port):
     return events, "correct"
 
 
-def series_trial(port, plan, record):
-    input("按回车后说一次“小车小车”，等屏幕提示再逐条说。")
+def series_trial(port, plan, record, *, prompt=True):
+    if prompt:
+        input("按回车后说一次“小车小车”，等屏幕提示再逐条说。")
     port.reset_input_buffer()
     for expected in [None, *plan, "TIMEOUT"]:
         if expected == "TIMEOUT":
@@ -92,6 +93,10 @@ def series_trial(port, plan, record):
         event = None
         while time.monotonic() < deadline:
             event = read_event(port)
+            if expected is None and event == "TIMEOUT":
+                # A previous session may expire while awaiting a new wake.
+                event = None
+                continue
             if event is not None:
                 break
         if event is None:
@@ -120,7 +125,8 @@ def series_trial(port, plan, record):
 
 def run(port, output, rounds, noise_seconds, continuous=False, series=False):
     if series:
-        input("确认板端离线、未接车，距麦克风约半米。回车自动复位，等待第一轮提示。")
+        input("确认板端离线、未接车，距麦克风约半米。按一次回车，看到“请说”再开口。")
+        print("正在复位开发板，请稍等……", flush=True)
         port.dtr = False
         port.rts = True
         time.sleep(0.15)
@@ -133,6 +139,7 @@ def run(port, output, rounds, noise_seconds, continuous=False, series=False):
     while time.monotonic() < limit:
         line = port.readline().decode("utf-8", "replace").strip()
         if line == "SPEECH_READY":
+            print("SPEECH_READY  语音模型已就绪。", flush=True)
             break
         if "HALT " in line:
             raise RuntimeError("设备初始化失败，请检查配置。")
@@ -144,12 +151,14 @@ def run(port, output, rounds, noise_seconds, continuous=False, series=False):
     with output.open("x", newline="", encoding="utf-8-sig") as f:
         writer = csv.writer(f)
         writer.writerow(["trial", "expected", "events", "result"])
+        f.flush()
         if continuous:
             events, result = continuous_trial(port)
             writer.writerow([1, "WAKE 1 3 4 2 5 TIMEOUT", " ".join(map(str, events)), result])
             print(result, events)
             return
         if series:
+            first = True
             for group in range(1, rounds + 1):
                 order = list(WORDS)
                 random.shuffle(order)
@@ -163,7 +172,9 @@ def run(port, output, rounds, noise_seconds, continuous=False, series=False):
 
                 while order:
                     before = len(order)
-                    if not series_trial(port, order.copy(), record) and before == len(order):
+                    completed = series_trial(port, order.copy(), record, prompt=not first)
+                    first = False
+                    if not completed and before == len(order):
                         writer.writerow([group, "WAKE", "", "no_wake"])
                         f.flush()
             plan = []

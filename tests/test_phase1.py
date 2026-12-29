@@ -108,3 +108,10 @@ class PhaseOne(unittest.TestCase):
             a.run(port, out, 1, 0, series=True)
             with out.open(encoding="utf-8-sig") as f:
                 self.assertEqual([r["result"] for r in csv.DictReader(f)], ["correct"] * 5)
+
+    def test_single_enter_and_stale_timeout(self):
+        port = Mock()
+        port.readline.side_effect = [b"SPEECH_READY", b"TIMEOUT", b"WAKE", *[e.encode() for e in a.EVENTS], b"TIMEOUT"]
+        with tempfile.TemporaryDirectory() as d, patch("builtins.input") as prompt, patch("builtins.print"), patch.object(a.random, "shuffle"):
+            a.run(port, Path(d) / "first.csv", 1, 0, series=True)
+            self.assertEqual(prompt.call_count, 1)
