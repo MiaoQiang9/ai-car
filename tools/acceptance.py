@@ -78,9 +78,57 @@ def continuous_trial(port):
     return events, "correct"
 
 
-def run(port, output, rounds, noise_seconds, continuous=False):
-    input("确认板端已断网、未接车。回车后按一次板上的 RESET，等待 SPEECH_READY。")
+def series_trial(port, plan, record):
+    input("按回车后说一次“小车小车”，等屏幕提示再逐条说。")
     port.reset_input_buffer()
+    for expected in [None, *plan, "TIMEOUT"]:
+        if expected == "TIMEOUT":
+            print("保持安静，等待自动待机。", flush=True)
+        elif expected is not None:
+            print("请说 →", WORDS[expected], flush=True)
+        else:
+            print("请说 → 小车小车", flush=True)
+        deadline = time.monotonic() + 13
+        event = None
+        while time.monotonic() < deadline:
+            event = read_event(port)
+            if event is not None:
+                break
+        if event is None:
+            if expected is None:
+                print("未唤醒，重试本轮。")
+                return False
+            raise RuntimeError("未收到预期事件，请检查唤醒、串口和设备状态。本轮不计为完整轮次。")
+        if expected is None:
+            if event != "WAKE":
+                raise RuntimeError(f"唤醒前收到异常事件 {event}")
+        elif expected == "TIMEOUT":
+            if event != "TIMEOUT":
+                raise RuntimeError(f"等待待机时收到额外事件 {event}")
+        else:
+            if isinstance(event, int):
+                result = "correct" if event == expected else "wrong"
+            else:
+                result = "unexpected" if event == "WAKE" else "miss"
+            record(expected, event, result)
+            print("收到", WORDS.get(event, event), result, flush=True)
+            if event == "TIMEOUT":
+                print("已待机，重新唤醒后继续本轮剩余口令。")
+                return False
+    return True
+
+
+def run(port, output, rounds, noise_seconds, continuous=False, series=False):
+    if series:
+        input("确认板端离线、未接车，距麦克风约半米。回车自动复位，等待第一轮提示。")
+        port.dtr = False
+        port.rts = True
+        time.sleep(0.15)
+    else:
+        input("确认板端已断网、未接车。回车后按一次板上的 RESET，等待 SPEECH_READY。")
+    port.reset_input_buffer()
+    if series:
+        port.rts = False
     limit = time.monotonic() + 30
     while time.monotonic() < limit:
         line = port.readline().decode("utf-8", "replace").strip()
@@ -101,6 +149,24 @@ def run(port, output, rounds, noise_seconds, continuous=False):
             writer.writerow([1, "WAKE 1 3 4 2 5 TIMEOUT", " ".join(map(str, events)), result])
             print(result, events)
             return
+        if series:
+            for group in range(1, rounds + 1):
+                order = list(WORDS)
+                random.shuffle(order)
+                print(f"第 {group}/{rounds} 轮")
+
+                def record(expected, event, result):
+                    order.remove(expected)
+                    stats[expected][result] += 1
+                    writer.writerow([group, CODES[expected], event, result])
+                    f.flush()
+
+                while order:
+                    before = len(order)
+                    if not series_trial(port, order.copy(), record) and before == len(order):
+                        writer.writerow([group, "WAKE", "", "no_wake"])
+                        f.flush()
+            plan = []
         for index, expected in enumerate(plan, 1):
             print(f"[{index}/{len(plan)}]", end=" ")
             events = trial(port, expected)
@@ -113,6 +179,7 @@ def run(port, output, rounds, noise_seconds, continuous=False):
             print(WORDS[k], dict(counts))
         if noise_seconds:
             input(f"回车开始 {noise_seconds} 秒静音和非指令对话测试，不说唤醒词。")
+            port.reset_input_buffer()
             limit = time.monotonic() + noise_seconds
             noise = Counter()
             while time.monotonic() < limit:
@@ -122,13 +189,25 @@ def run(port, output, rounds, noise_seconds, continuous=False):
             writer.writerow(["noise", noise_seconds, str(dict(noise)), "observed"])
             print("非指令事件", dict(noise))
             print("请再次手动唤醒验证设备在线。无响应时该段测试作废。")
+            if series:
+                limit = time.monotonic() + 20
+                while time.monotonic() < limit:
+                    if read_event(port) == "WAKE":
+                        print("已收到 WAKE，测试结束。")
+                        writer.writerow(["online", "WAKE", "WAKE", "verified"])
+                        break
+                else:
+                    writer.writerow(["online", "WAKE", "", "unverified"])
+                    print("未收到 WAKE，非指令观察需重测。")
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("port")
     p.add_argument("output", type=Path)
-    p.add_argument("--continuous", action="store_true", help="单次唤醒连续五词及超时检查")
+    modes = p.add_mutually_exclusive_group()
+    modes.add_argument("--continuous", action="store_true", help="单次唤醒连续五词及超时检查")
+    modes.add_argument("--series", action="store_true", help="每轮唤醒一次，随机说五条口令")
     p.add_argument("--rounds", type=int, default=10)
     p.add_argument("--noise-seconds", type=int, default=300)
     args = p.parse_args()
@@ -137,4 +216,4 @@ if __name__ == "__main__":
     import serial  # Available in the experiment computer's IDF environment.
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with serial.Serial(args.port, 115200, timeout=0.2) as device:
-        run(device, args.output, args.rounds, args.noise_seconds, args.continuous)
+        run(device, args.output, args.rounds, args.noise_seconds, args.continuous, args.series)

@@ -102,6 +102,8 @@ python tools/acceptance.py COM7 local/quick.csv --rounds 1 --noise-seconds 0
 python tools/acceptance.py COM7 local/baseline.csv
 ```
 
+连续使用场景可运行 `python tools/acceptance.py COM7 local/series.csv --series`，替换端口和输出文件名。回车自动复位。成人距麦克风约半米，按提示完成十轮，每轮唤醒一次、随机五词，逐条等待提示，最后静音和非指令观察 300 秒，再说一次“小车小车”确认在线。发生超时按提示重唤醒。该统计与逐条唤醒基线分开记录，延迟另测。
+
 单次唤醒验收可运行 `python tools/acceptance.py COM7 local/continuous.csv --continuous`（替换端口号），依次说前进、左转、右转、后退、停止，随后等到 TIMEOUT。默认模式仍按独立样本反复唤醒，便于统计唤醒率。工具会提示复位、逐次说话，默认每词 10 次、最后 300 秒观察非指令触发。仅保存分类结果，CSV 位于忽略目录。correct 正确，wrong 错误，no_wake 未唤醒，miss 唤醒后无有效命令，duplicate 重复，unexpected 时序异常。出现重启、断线、异常时核查并重测。无输出不能证明设备在线。说完到结果的延迟需另行计时。
 
 例如屏幕显示 `WAKE → 前进` 是提示你现在说“前进”。随后看到 `correct ['WAKE', 1]` 才表示本轮匹配。工具将完整 CMD 行转换为编号后显示。

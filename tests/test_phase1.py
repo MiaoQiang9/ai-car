@@ -87,3 +87,24 @@ class PhaseOne(unittest.TestCase):
             for bad in (b"WAKE", b"TIMEOUT", b"CMD 5 STOP"):
                 port.readline.side_effect = [b"WAKE", b"CMD 1 FORWARD", bad]
                 self.assertEqual(a.continuous_trial(port)[1], "unexpected")
+
+    def test_series(self):
+        port = Mock()
+        with patch("builtins.input"), patch("builtins.print"):
+            port.readline.side_effect = [b"WAKE", b"CMD 1 FORWARD", b"CMD 2 BACKWARD",
+                                         b"CMD 3 LEFT", b"CMD 4 RIGHT", b"CMD 5 STOP", b"TIMEOUT"]
+            records = []
+            a.series_trial(port, [1, 2, 3, 4, 5], lambda *row: records.append(row))
+            self.assertEqual(records, [(k, k, "correct") for k in range(1, 6)])
+            port.readline.side_effect = [b"WAKE", b"CMD 3 LEFT", b"TIMEOUT"]
+            self.assertFalse(a.series_trial(port, [1, 2, 3], lambda *row: records.append(row)))
+            self.assertEqual(records[-2:], [(1, 3, "wrong"), (2, "TIMEOUT", "miss")])
+
+    def test_series_run(self):
+        port = Mock()
+        port.readline.side_effect = [b"SPEECH_READY", b"WAKE", *[e.encode() for e in a.EVENTS], b"TIMEOUT"]
+        with tempfile.TemporaryDirectory() as d, patch("builtins.input"), patch("builtins.print"), patch.object(a.random, "shuffle"):
+            out = Path(d) / "series.csv"
+            a.run(port, out, 1, 0, series=True)
+            with out.open(encoding="utf-8-sig") as f:
+                self.assertEqual([r["result"] for r in csv.DictReader(f)], ["correct"] * 5)
