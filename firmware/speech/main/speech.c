@@ -13,6 +13,7 @@
 #include "esp_mn_speech_commands.h"
 #include "model_path.h"
 #include "audio.h"
+#include "voice_gate.h"
 
 static const esp_afe_sr_iface_t *afe;
 static esp_afe_sr_data_t *front;
@@ -48,10 +49,11 @@ static int64_t now_ms(void)
     return esp_timer_get_time() / 1000;
 }
 
-static void detect_frame(session_t *session, int16_t *frame)
+static void detect_frame(session_t *session, voice_gate_t *gate, int16_t *frame)
 {
     if (session->listening && !session_active(session, now_ms())) {
         session->listening = false;
+        gate->pending = false;
         mn->clean(net);
         puts("TIMEOUT");
         return;
@@ -69,6 +71,10 @@ static void detect_frame(session_t *session, int16_t *frame)
     int64_t at = now_ms();
     // Decoder timeouts reset the model, not the independent idle timer.
     if (state != ESP_MN_STATE_DETECTED) return;
+    if (!voice_take(gate, at)) {
+        printf("BLOCK NO_NEW_SPEECH %d\n", id);
+        return;
+    }
     if (id == WAKE_ID) {
         session_wake(session, at);
         puts("WAKE");
@@ -83,6 +89,7 @@ static void detect_frame(session_t *session, int16_t *frame)
 static void recognize(void)
 {
     session_t session = {0};
+    voice_gate_t gate = {0};
     // With WakeNet off, AFE output and MultiNet input sizes can differ.
     int16_t *frame = calloc(frame_samples, sizeof(*frame));
     if (!frame) halt("MultiNet frame allocation");
@@ -94,6 +101,7 @@ static void recognize(void)
             r->data_size <= 0 || r->data_size % sizeof(int16_t))
             halt("AFE fetch or frame length");
         int remaining = r->data_size / sizeof(int16_t);
+        voice_update(&gate, r->vad_state == VAD_SPEECH, now_ms());
         const int16_t *src = r->data;
         while (remaining > 0) {
             int n = frame_samples - used;
@@ -103,7 +111,7 @@ static void recognize(void)
             remaining -= n;
             used += n;
             if (used == frame_samples) {
-                detect_frame(&session, frame);
+                detect_frame(&session, &gate, frame);
                 used = 0;
             }
         }
@@ -123,6 +131,9 @@ static void init_models(void)
     if (!cfg) halt("AFE config");
     cfg->aec_init = false;
     cfg->se_init = false;
+    cfg->vad_init = true;
+    cfg->vad_min_speech_ms = 96;
+    cfg->vad_min_noise_ms = 160;
     cfg->wakenet_init = false;
     cfg->wakenet_model_name = NULL;
     cfg->memory_alloc_mode = AFE_MEMORY_ALLOC_MORE_PSRAM;
