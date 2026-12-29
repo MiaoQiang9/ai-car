@@ -4,7 +4,7 @@
 
 **当前只做第一阶段。** 让 ESP32-S3 在断网时通过 INMP441 听懂五条普通话口令，在电脑串口输出动作码。车保持原样，不接遥控器，不让电机动作。
 
-已提交 [板卡与单麦自检](firmware/main/main.c)、[离线语音识别](firmware/speech/main/speech.c) 和 [引导式验收工具](tools/acceptance.py)。电脑端逻辑测试和两个 ESP-IDF 工程的 M0、M1、M2 构建均已通过。M0 与 M1 基础采音实机通过，M2 已烧录并收到首条前进动作码。先说“小车小车”，看到 WAKE 后在 6 秒内说一条口令。下一步按 [实验端指南](docs/development.md) 进行五词验收。
+已提交 [板卡与单麦自检](firmware/main/main.c)、[离线语音识别](firmware/speech/main/speech.c) 和 [引导式验收工具](tools/acceptance.py)。电脑端逻辑测试和两个 ESP-IDF 工程的 M0、M1、M2 构建均已通过。M0 与 M1 基础采音实机通过，M2 支持一次唤醒连续发令。先说“小车小车”，看到 WAKE 后逐条说口令，每次有效口令后重新计时 10 秒。下一步按 [实验端指南](docs/development.md) 进行五词验收。
 
 ## 换电脑后从这里开始
 

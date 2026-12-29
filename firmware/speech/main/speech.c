@@ -50,10 +50,13 @@ static int64_t now_ms(void)
 
 static void detect_frame(session_t *session, int16_t *frame)
 {
-    bool listening = session->listening;
-    esp_mn_state_t state = ESP_MN_STATE_TIMEOUT;
-    if (!listening || session_active(session, now_ms()))
-        state = mn->detect(net, frame);
+    if (session->listening && !session_active(session, now_ms())) {
+        session->listening = false;
+        mn->clean(net);
+        puts("TIMEOUT");
+        return;
+    }
+    esp_mn_state_t state = mn->detect(net, frame);
     if (state == ESP_MN_STATE_DETECTING) return;
 
     int id = 0;
@@ -64,18 +67,17 @@ static void detect_frame(session_t *session, int16_t *frame)
     mn->clean(net);
     if (atomic_load(&failed)) return;
     int64_t at = now_ms();
-    if (!listening) {
-        // Idle timeouts and action words must never produce command events.
-        if (id == WAKE_ID) {
-            session_wake(session, at);
-            puts("WAKE");
-        }
+    // Decoder timeouts reset the model, not the independent idle timer.
+    if (state != ESP_MN_STATE_DETECTED) return;
+    if (id == WAKE_ID) {
+        session_wake(session, at);
+        puts("WAKE");
         return;
     }
-    bool expired = state == ESP_MN_STATE_TIMEOUT || !session_active(session, at);
-    const command_t *cmd = session_finish(session, id, at);
+    if (!session->listening) return;
+    const command_t *cmd = session_accept(session, id, at);
     if (cmd) printf("CMD %d %s\n", cmd->id, cmd->code);
-    else puts(expired ? "TIMEOUT" : "REJECT");
+    else puts(session->listening ? "REJECT" : "TIMEOUT");
 }
 
 static void recognize(void)
@@ -133,7 +135,7 @@ static void init_models(void)
 
     mn = esp_mn_handle_from_name(chinese);
     if (!mn) halt("MultiNet handle");
-    net = mn->create(chinese, WINDOW_MS);
+    net = mn->create(chinese, 6000);
     if (!net || feed_samples <= 0) halt("MultiNet init");
     frame_samples = mn->get_samp_chunksize(net);
     if (frame_samples <= 0) halt("MultiNet frame size");

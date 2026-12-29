@@ -78,7 +78,7 @@ idf.py partition-table
 idf.py -p COM7 flash monitor
 ```
 
-用完整 flash 写入分区表、应用和模型。看到 SPEECH_READY 后说“小车小车”，看到 WAKE 后说“前进”，预期 CMD 1 FORWARD。每条口令单独唤醒，不接车。成功后保存环境版本，提交经验证的必要默认配置，不提交生成的 sdkconfig 和模型。
+用完整 flash 写入分区表、应用和模型。看到 SPEECH_READY 后说“小车小车”，看到 WAKE 后说“前进”，预期 CMD 1 FORWARD。随后直接说下一条，逐条等待 CMD，不接车。成功后保存环境版本，提交经验证的必要默认配置，不提交生成的 sdkconfig 和模型。
 
 ### 在电脑上看串口输出
 
@@ -90,7 +90,7 @@ idf.py -p COM7 flash monitor
 | 说“小车小车” | `WAKE` |
 | 看到 WAKE 立即说“前进” | `CMD 1 FORWARD` |
 
-先直接说“前进”，确认没有 CMD。再说“小车小车”，看到 WAKE 后保持安静，确认约 6 秒后出现 TIMEOUT。最后按上表验证一次完整流程。每次唤醒有 6 秒识别窗口。一次只应出现一条与[口令表](../README.md)编号和英文都一致的 CMD。出现 TIMEOUT 表示超时，REJECT 表示未接受识别结果，均需重新唤醒。持续看到 AUDIO 时先核对是否仍在运行 M1。按 Ctrl+] 退出监视器。
+先直接说“前进”，确认没有 CMD。再说“小车小车”，看到 WAKE 后保持安静，确认约 10 秒后出现 TIMEOUT。最后按上表验证一次完整流程。一次唤醒可以连续发令。每条有效口令（含停止）之后重新计时 10 秒。每次发令只应出现一条与[口令表](../README.md)编号和英文都一致的 CMD。TIMEOUT 后重新唤醒。REJECT 不续时，可在剩余时间内重说。语音会话与运动截止时间相互独立。持续看到 AUDIO 时先核对是否仍在运行 M1。按 Ctrl+] 退出监视器。
 
 ## 4 · 引导式验收
 
@@ -102,7 +102,7 @@ python tools/acceptance.py COM7 local/quick.csv --rounds 1 --noise-seconds 0
 python tools/acceptance.py COM7 local/baseline.csv
 ```
 
-工具会提示复位、逐次说话，默认每词 10 次、最后 300 秒观察非指令触发。仅保存分类结果，CSV 位于忽略目录。correct 正确，wrong 错误，no_wake 未唤醒，miss 唤醒后无有效命令，duplicate 重复，unexpected 时序异常。出现重启、断线、异常时核查并重测。无输出不能证明设备在线。说完到结果的延迟需另行计时。
+单次唤醒验收可运行 `python tools/acceptance.py COM7 local/continuous.csv --continuous`（替换端口号），依次说前进、左转、右转、后退、停止，随后等到 TIMEOUT。默认模式仍按独立样本反复唤醒，便于统计唤醒率。工具会提示复位、逐次说话，默认每词 10 次、最后 300 秒观察非指令触发。仅保存分类结果，CSV 位于忽略目录。correct 正确，wrong 错误，no_wake 未唤醒，miss 唤醒后无有效命令，duplicate 重复，unexpected 时序异常。出现重启、断线、异常时核查并重测。无输出不能证明设备在线。说完到结果的延迟需另行计时。
 
 例如屏幕显示 `WAKE → 前进` 是提示你现在说“前进”。随后看到 `correct ['WAKE', 1]` 才表示本轮匹配。工具将完整 CMD 行转换为编号后显示。
 

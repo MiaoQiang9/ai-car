@@ -77,3 +77,13 @@ class PhaseOne(unittest.TestCase):
         self.assertIn("小车小车", prompt.call_args.args[0])
         self.assertEqual(a.classify(1, events), "correct")
         self.assertNotIn(6, a.CODES)
+
+    def test_continuous(self):
+        port = Mock()
+        with patch("builtins.input"), patch("builtins.print"):
+            port.readline.side_effect = [b"WAKE", b"CMD 1 FORWARD", b"CMD 3 LEFT",
+                                         b"CMD 4 RIGHT", b"CMD 2 BACKWARD", b"CMD 5 STOP", b"TIMEOUT"]
+            self.assertEqual(a.continuous_trial(port)[1], "correct")
+            for bad in (b"WAKE", b"TIMEOUT", b"CMD 5 STOP"):
+                port.readline.side_effect = [b"WAKE", b"CMD 1 FORWARD", bad]
+                self.assertEqual(a.continuous_trial(port)[1], "unexpected")

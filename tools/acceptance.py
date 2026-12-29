@@ -48,7 +48,7 @@ def trial(port, expected):
         if e == "WAKE":
             print("WAKE →", WORDS[expected], flush=True)
             if len(events) == 1:
-                deadline = time.monotonic() + 7
+                deadline = time.monotonic() + 12
         else:
             deadline = min(deadline, time.monotonic() + 0.8)
     if events == ["WAKE"]:
@@ -56,7 +56,29 @@ def trial(port, expected):
     return events
 
 
-def run(port, output, rounds, noise_seconds):
+def continuous_trial(port):
+    input("回车后只说一次“小车小车”，按提示逐条说口令。")
+    port.reset_input_buffer()
+    events = []
+    for expected in ["WAKE", 1, 3, 4, 2, 5, "TIMEOUT"]:
+        if isinstance(expected, int):
+            print("请说", WORDS[expected], flush=True)
+        elif expected == "TIMEOUT":
+            print("请保持安静，等待自动待机。", flush=True)
+        deadline = time.monotonic() + 12
+        while time.monotonic() < deadline:
+            event = read_event(port)
+            if event is not None:
+                events.append(event)
+                if event != expected:
+                    return events, "unexpected"
+                break
+        else:
+            return events, "missing"
+    return events, "correct"
+
+
+def run(port, output, rounds, noise_seconds, continuous=False):
     input("确认板端已断网、未接车。回车后按一次板上的 RESET，等待 SPEECH_READY。")
     port.reset_input_buffer()
     limit = time.monotonic() + 30
@@ -74,6 +96,11 @@ def run(port, output, rounds, noise_seconds):
     with output.open("x", newline="", encoding="utf-8-sig") as f:
         writer = csv.writer(f)
         writer.writerow(["trial", "expected", "events", "result"])
+        if continuous:
+            events, result = continuous_trial(port)
+            writer.writerow([1, "WAKE 1 3 4 2 5 TIMEOUT", " ".join(map(str, events)), result])
+            print(result, events)
+            return
         for index, expected in enumerate(plan, 1):
             print(f"[{index}/{len(plan)}]", end=" ")
             events = trial(port, expected)
@@ -101,6 +128,7 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("port")
     p.add_argument("output", type=Path)
+    p.add_argument("--continuous", action="store_true", help="单次唤醒连续五词及超时检查")
     p.add_argument("--rounds", type=int, default=10)
     p.add_argument("--noise-seconds", type=int, default=300)
     args = p.parse_args()
@@ -109,4 +137,4 @@ if __name__ == "__main__":
     import serial  # Available in the experiment computer's IDF environment.
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with serial.Serial(args.port, 115200, timeout=0.2) as device:
-        run(device, args.output, args.rounds, args.noise_seconds)
+        run(device, args.output, args.rounds, args.noise_seconds, args.continuous)

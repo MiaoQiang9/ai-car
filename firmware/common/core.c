@@ -25,12 +25,16 @@ bool session_active(const session_t *s, int64_t now_ms)
     return s->listening && now_ms < s->deadline_ms;
 }
 
-// One wake permits at most one result, including an invalid or timed-out one.
-const command_t *session_finish(session_t *s, int id, int64_t now_ms)
+// Only accepted commands renew the listening window, never a motor timer.
+const command_t *session_accept(session_t *s, int id, int64_t now_ms)
 {
-    bool valid = session_active(s, now_ms);
-    s->listening = false;
-    return valid ? command_by_id(id) : NULL;
+    if (!session_active(s, now_ms)) {
+        s->listening = false;
+        return NULL;
+    }
+    const command_t *cmd = command_by_id(id);
+    if (cmd) session_wake(s, now_ms);
+    return cmd;
 }
 
 int16_t left_pcm(uint32_t slot)
