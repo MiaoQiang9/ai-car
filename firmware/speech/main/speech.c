@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <string.h>
 #include <stdlib.h>
 #include <stdatomic.h>
 #include "freertos/FreeRTOS.h"
@@ -17,6 +18,9 @@ static const esp_afe_sr_iface_t *afe;
 static esp_afe_sr_data_t *front;
 static const esp_mn_iface_t *mn;
 static model_iface_data_t *net;
+// Keep the wake phrase outside the five action IDs.
+enum { WAKE_ID = COMMAND_COUNT + 1 };
+#define WAKE_PINYIN "xiao che xiao che"
 static int frame_samples;
 static int feed_samples;
 static atomic_bool failed;
@@ -44,39 +48,65 @@ static int64_t now_ms(void)
     return esp_timer_get_time() / 1000;
 }
 
+static void detect_frame(session_t *session, int16_t *frame)
+{
+    bool listening = session->listening;
+    esp_mn_state_t state = ESP_MN_STATE_TIMEOUT;
+    if (!listening || session_active(session, now_ms()))
+        state = mn->detect(net, frame);
+    if (state == ESP_MN_STATE_DETECTING) return;
+
+    int id = 0;
+    if (state == ESP_MN_STATE_DETECTED) {
+        esp_mn_results_t *result = mn->get_results(net);
+        if (result && result->num > 0) id = result->command_id[0];
+    }
+    mn->clean(net);
+    if (atomic_load(&failed)) return;
+    int64_t at = now_ms();
+    if (!listening) {
+        // Idle timeouts and action words must never produce command events.
+        if (id == WAKE_ID) {
+            session_wake(session, at);
+            puts("WAKE");
+        }
+        return;
+    }
+    bool expired = state == ESP_MN_STATE_TIMEOUT || !session_active(session, at);
+    const command_t *cmd = session_finish(session, id, at);
+    if (cmd) printf("CMD %d %s\n", cmd->id, cmd->code);
+    else puts(expired ? "TIMEOUT" : "REJECT");
+}
+
 static void recognize(void)
 {
     session_t session = {0};
+    // With WakeNet off, AFE output and MultiNet input sizes can differ.
+    int16_t *frame = calloc(frame_samples, sizeof(*frame));
+    if (!frame) halt("MultiNet frame allocation");
+    int used = 0;
+    puts("SPEECH_READY");
     while (!atomic_load(&failed)) {
         afe_fetch_result_t *r = afe->fetch(front);
         if (!r || r->ret_value == ESP_FAIL || !r->data ||
-            r->data_size != frame_samples * (int)sizeof(int16_t)) {
+            r->data_size <= 0 || r->data_size % sizeof(int16_t))
             halt("AFE fetch or frame length");
-        }
-        if (!session.listening) {
-            if (r->wakeup_state == WAKENET_DETECTED) {
-                mn->clean(net);
-                session_wake(&session, now_ms());
-                puts("WAKE");
+        int remaining = r->data_size / sizeof(int16_t);
+        const int16_t *src = r->data;
+        while (remaining > 0) {
+            int n = frame_samples - used;
+            if (n > remaining) n = remaining;
+            memcpy(frame + used, src, n * sizeof(*src));
+            src += n;
+            remaining -= n;
+            used += n;
+            if (used == frame_samples) {
+                detect_frame(&session, frame);
+                used = 0;
             }
-            continue;
         }
-        esp_mn_state_t state = ESP_MN_STATE_TIMEOUT;
-        if (session_active(&session, now_ms())) state = mn->detect(net, r->data);
-        if (state == ESP_MN_STATE_DETECTING) continue;
-        int id = 0;
-        if (state == ESP_MN_STATE_DETECTED) {
-            esp_mn_results_t *result = mn->get_results(net);
-            if (result && result->num > 0) id = result->command_id[0];
-        }
-        int64_t at = now_ms();
-        bool expired = state == ESP_MN_STATE_TIMEOUT || !session_active(&session, at);
-        const command_t *cmd = session_finish(&session, id, at);
-        if (atomic_load(&failed)) return;
-        if (cmd) printf("CMD %d %s\n", cmd->id, cmd->code);
-        else puts(expired ? "TIMEOUT" : "REJECT");
-        mn->clean(net);
     }
+    free(frame);
 }
 
 static void init_models(void)
@@ -84,16 +114,15 @@ static void init_models(void)
     // The model partition stays mapped for the lifetime of both engines.
     srmodel_list_t *models = esp_srmodel_init("model");
     if (!models) halt("model partition");
-    char *wake = esp_srmodel_filter(models, "wn9_hilexin", NULL);
     char *chinese = esp_srmodel_filter(models, "mn6_cn", NULL);
-    if (!wake || !chinese) halt("expected wn9_hilexin and mn6_cn");
+    if (!chinese) halt("expected mn6_cn");
 
     afe_config_t *cfg = afe_config_init("M", models, AFE_TYPE_SR, AFE_MODE_LOW_COST);
     if (!cfg) halt("AFE config");
     cfg->aec_init = false;
     cfg->se_init = false;
-    cfg->wakenet_init = true;
-    cfg->wakenet_model_name = wake;
+    cfg->wakenet_init = false;
+    cfg->wakenet_model_name = NULL;
     cfg->memory_alloc_mode = AFE_MEMORY_ALLOC_MORE_PSRAM;
     afe = esp_afe_handle_from_config(cfg);
     if (!afe) halt("AFE handle");
@@ -101,13 +130,13 @@ static void init_models(void)
     afe_config_free(cfg);
     if (!front || afe->get_feed_channel_num(front) != 1) halt("single mic AFE");
     feed_samples = afe->get_feed_chunksize(front);
-    frame_samples = afe->get_fetch_chunksize(front);
 
     mn = esp_mn_handle_from_name(chinese);
     if (!mn) halt("MultiNet handle");
     net = mn->create(chinese, WINDOW_MS);
-    if (!net || feed_samples <= 0 || frame_samples <= 0 ||
-        frame_samples != mn->get_samp_chunksize(net)) halt("MultiNet frame mismatch");
+    if (!net || feed_samples <= 0) halt("MultiNet init");
+    frame_samples = mn->get_samp_chunksize(net);
+    if (frame_samples <= 0) halt("MultiNet frame size");
     if (esp_mn_commands_alloc(mn, net) != ESP_OK) halt("command allocation");
     if (esp_mn_commands_clear() != ESP_OK) halt("command clear");
     for (int i = 1; i <= COMMAND_COUNT; i++) {
@@ -117,8 +146,9 @@ static void init_models(void)
             halt("command add");
         }
     }
+    if (esp_mn_commands_add(WAKE_ID, WAKE_PINYIN) != ESP_OK) halt("wake phrase");
     if (esp_mn_commands_update() != NULL) halt("command validation");
-    ESP_LOGI("speech", "wake=%s command=%s feed=%d fetch=%d", wake, chinese,
+    ESP_LOGI("speech", "wake=%s command=%s feed=%d frame=%d", WAKE_PINYIN, chinese,
              feed_samples, frame_samples);
 }
 
@@ -132,6 +162,5 @@ void app_main(void)
     if (!pcm || audio_start() != ESP_OK) halt("audio init");
     if (xTaskCreate(feed_task, "mic_feed", 4096, pcm, 5, NULL) != pdPASS)
         halt("feed task");
-    puts("SPEECH_READY");
     recognize();
 }

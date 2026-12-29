@@ -36,7 +36,7 @@ def classify(expected, events):
 
 
 def trial(port, expected):
-    input(f"回车开始，随后说“Hi 乐鑫”，看到 WAKE 后说“{WORDS[expected]}”")
+    input(f"回车开始，随后说“小车小车”，看到 WAKE 后说“{WORDS[expected]}”")
     port.reset_input_buffer()
     events = []
     deadline = time.monotonic() + 8

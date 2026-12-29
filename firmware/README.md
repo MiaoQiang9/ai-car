@@ -7,11 +7,11 @@
 | firmware/main | M0 默认只检查板卡；启用 CAR_AUDIO 后进入 M1 | BOARD、AI_CAR_READY、AUDIO |
 | firmware/common/audio.c | I2S 标准双 32 位时隙，取左声道转 16 kHz 单声道 PCM | 短读和超时终止采集 |
 | firmware/common/core.c | 命令表、识别窗口、引脚筛查、音量统计 | 与 [电脑端单测](../tests/core_test.c) 共享 |
-| firmware/speech/main | M2 单麦前端、WakeNet、MultiNet6，动态装载五个拼音短语 | SPEECH_READY、WAKE、CMD 或 TIMEOUT / REJECT |
+| firmware/speech/main | M2 单麦前端、MultiNet6，持续识别一个唤醒短语和五条口令 | SPEECH_READY、WAKE、CMD 或 TIMEOUT / REJECT |
 
 ## 如何看日志
 
-以下是预期格式，不是实机记录。M1 每秒输出均方根幅度、峰值、达到数字上下限的样本数。M2 等待“Hi 乐鑫”，看到 WAKE 再说一条口令，识别窗口最多 6 秒。只接受模型首选编号，空结果或未知编号拒绝。每次结果或超时后需重新唤醒。
+以下是预期格式，不是实机记录。M1 每秒输出均方根幅度、峰值、达到数字上下限的样本数。M2 待机时忽略动作词，只响应“小车小车”，看到 WAKE 再说一条口令，识别窗口最多 6 秒。只接受模型首选编号，空结果或未知编号拒绝。每次结果或超时后需重新唤醒。
 
 ```text
 AI_CAR_READY

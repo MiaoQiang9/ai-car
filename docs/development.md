@@ -72,13 +72,13 @@ idf.py build
 idf.py partition-table
 ```
 
-重新填写通过 M1 的三个引脚。确认单麦左通道、Octal PSRAM、16 MB Flash、wn9_hilexin、mn6_cn。检查 build/srmodels/srmodels.bin 已生成，模型大小不超过 0xAF0000，确认烧录参数包含该文件。当前为单应用实验分区（5 MiB 应用，余下给模型），不支持 OTA。缺模型或分区不符时暂停，不执行擦除操作。
+按本板 M1 实测设置 BCLK=4、WS=5、SD=6。确认单麦左通道、Octal PSRAM、16 MB Flash、mn6_cn（停用 WakeNet，旧配置需取消 wn9_hilexin）。检查 build/srmodels/srmodels.bin 已生成，模型大小不超过 0xAF0000，确认烧录参数包含该文件。当前为单应用实验分区（5 MiB 应用，余下给模型），不支持 OTA。缺模型或分区不符时暂停，不执行擦除操作。
 
 ```sh
 idf.py -p COM7 flash monitor
 ```
 
-用完整 flash 写入分区表、应用和模型。看到 SPEECH_READY 后说“Hi 乐鑫”，看到 WAKE 后说“前进”，预期 CMD 1 FORWARD。每条口令单独唤醒，不接车。成功后保存环境版本，提交经验证的必要默认配置，不提交生成的 sdkconfig 和模型。
+用完整 flash 写入分区表、应用和模型。看到 SPEECH_READY 后说“小车小车”，看到 WAKE 后说“前进”，预期 CMD 1 FORWARD。每条口令单独唤醒，不接车。成功后保存环境版本，提交经验证的必要默认配置，不提交生成的 sdkconfig 和模型。
 
 ### 在电脑上看串口输出
 
@@ -87,10 +87,10 @@ idf.py -p COM7 flash monitor
 | 操作 | 终端新出现的行 |
 |---|---|
 | 等待模型就绪 | `SPEECH_READY` |
-| 说“Hi 乐鑫” | `WAKE` |
+| 说“小车小车” | `WAKE` |
 | 看到 WAKE 立即说“前进” | `CMD 1 FORWARD` |
 
-每次唤醒有 6 秒识别窗口。一次只应出现一条与[口令表](../README.md)编号和英文都一致的 CMD。出现 TIMEOUT 表示超时，REJECT 表示未接受识别结果，均需重新唤醒。持续看到 AUDIO 时先核对是否仍在运行 M1。按 Ctrl+] 退出监视器。
+先直接说“前进”，确认没有 CMD。再说“小车小车”，看到 WAKE 后保持安静，确认约 6 秒后出现 TIMEOUT。最后按上表验证一次完整流程。每次唤醒有 6 秒识别窗口。一次只应出现一条与[口令表](../README.md)编号和英文都一致的 CMD。出现 TIMEOUT 表示超时，REJECT 表示未接受识别结果，均需重新唤醒。持续看到 AUDIO 时先核对是否仍在运行 M1。按 Ctrl+] 退出监视器。
 
 ## 4 · 引导式验收
 

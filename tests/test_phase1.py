@@ -67,3 +67,13 @@ class PhaseOne(unittest.TestCase):
             self.assertTrue(all(r["result"] == "correct" for r in records))
             with self.assertRaises(FileExistsError):
                 a.run(port, out, 1, 0)
+
+    def test_custom_wake_prompt_and_result(self):
+        port = Mock()
+        port.readline.side_effect = [b"WAKE\n", b"CMD 1 FORWARD\n"]
+        with patch("builtins.input") as prompt, patch("builtins.print"), \
+                patch.object(a.time, "monotonic", side_effect=[0, 1, 1, 2, 2, 3]):
+            events = a.trial(port, 1)
+        self.assertIn("小车小车", prompt.call_args.args[0])
+        self.assertEqual(a.classify(1, events), "correct")
+        self.assertNotIn(6, a.CODES)
