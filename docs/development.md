@@ -111,3 +111,5 @@ python tools/acceptance.py COM7 local/baseline.csv
 ## 5 · Git 交接
 
 在 [测试记录](test-records.md) 填写被测提交、实测环境、数据及限制，更新进度及问题清单。按 [协作规则](../AGENTS.md) 逐项暂存、检查、提交、推送并核对远端。不要上传原始音频、本机路径、账号或未脱敏日志。
+
+若连续验收末尾在线确认未通过，保持车辆断开，用新文件单独补测，例如 `python tools/acceptance.py COM7 local/noise-retest.csv --noise-only`。按实际串口替换 COM7。回车后自动复位并观察 300 秒。观察期间不说唤醒词。结束后按回车，见提示后 20 秒内说“小车小车”。核对非指令事件和在线确认 verified，后者仅表示收到了唤醒响应。

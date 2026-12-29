@@ -128,9 +128,10 @@ def series_trial(port, plan, record, *, prompt=True):
     return True
 
 
-def run(port, output, rounds, noise_seconds, continuous=False, series=False):
-    if series:
-        input("确认板端离线、未接车，距麦克风约半米。按一次回车，看到“请说”再开口。")
+def run(port, output, rounds, noise_seconds, continuous=False, series=False, noise_only=False):
+    if series or noise_only:
+        input("确认板端离线、未接车。按回车开始非指令观察，先不要说唤醒词。" if noise_only else
+              "确认板端离线、未接车，距麦克风约半米。按一次回车，看到“请说”再开口。")
         print("正在复位开发板，请稍等……", flush=True)
         port.dtr = False
         port.rts = True
@@ -138,7 +139,7 @@ def run(port, output, rounds, noise_seconds, continuous=False, series=False):
     else:
         input("确认板端已断网、未接车。回车后按一次板上的 RESET，等待 SPEECH_READY。")
     port.reset_input_buffer()
-    if series:
+    if series or noise_only:
         port.rts = False
     limit = time.monotonic() + 30
     while time.monotonic() < limit:
@@ -150,7 +151,7 @@ def run(port, output, rounds, noise_seconds, continuous=False, series=False):
             raise RuntimeError("设备初始化失败，请检查配置。")
     else:
         raise RuntimeError("30 秒内未看到 SPEECH_READY。")
-    plan = list(WORDS) * rounds
+    plan = [] if noise_only else list(WORDS) * rounds
     random.shuffle(plan)
     stats = {k: Counter() for k in WORDS}
     with output.open("x", newline="", encoding="utf-8-sig") as f:
@@ -196,11 +197,14 @@ def run(port, output, rounds, noise_seconds, continuous=False, series=False):
             writer.writerow([index, CODES[expected], " ".join(map(str, events)), result])
             f.flush()
             print(result, events)
-        for k, counts in stats.items():
-            print(WORDS[k], dict(counts))
+        if not noise_only:
+            for k, counts in stats.items():
+                print(WORDS[k], dict(counts))
         if noise_seconds:
-            input(f"回车开始 {noise_seconds} 秒静音和非指令对话测试，不说唤醒词。")
-            port.reset_input_buffer()
+            if not noise_only:
+                input("回车开始非指令观察。")
+                port.reset_input_buffer()
+            print(f"正在观察 {noise_seconds} 秒，可正常交谈，不说唤醒词。", flush=True)
             limit = time.monotonic() + noise_seconds
             noise = Counter()
             while time.monotonic() < limit:
@@ -208,9 +212,14 @@ def run(port, output, rounds, noise_seconds, continuous=False, series=False):
                 if e is not None:
                     noise[e] += 1
             writer.writerow(["noise", noise_seconds, str(dict(noise)), "observed"])
+            f.flush()
             print("非指令事件", dict(noise))
-            print("请再次手动唤醒验证设备在线。无响应时该段测试作废。")
-            if series:
+            if series or noise_only:
+                input("观察结束。准备好后按回车，看到提示再说唤醒词。")
+                # Discard late wakes without hiding a reset during the pause.
+                while port.in_waiting:
+                    read_event(port)
+                print("请说 → 小车小车（20 秒内）", flush=True)
                 limit = time.monotonic() + 20
                 while time.monotonic() < limit:
                     if read_event(port) == "WAKE":
@@ -220,6 +229,8 @@ def run(port, output, rounds, noise_seconds, continuous=False, series=False):
                 else:
                     writer.writerow(["online", "WAKE", "", "unverified"])
                     print("未收到 WAKE，非指令观察需重测。")
+            else:
+                print("请再次手动唤醒验证设备在线。无响应时该段测试作废。")
 
 
 if __name__ == "__main__":
@@ -229,12 +240,15 @@ if __name__ == "__main__":
     modes = p.add_mutually_exclusive_group()
     modes.add_argument("--continuous", action="store_true", help="单次唤醒连续五词及超时检查")
     modes.add_argument("--series", action="store_true", help="每轮唤醒一次，随机说五条口令")
+    modes.add_argument("--noise-only", action="store_true", help="仅补测非指令观察及在线确认")
     p.add_argument("--rounds", type=int, default=10)
     p.add_argument("--noise-seconds", type=int, default=300)
     args = p.parse_args()
+    if args.noise_only and args.noise_seconds <= 0:
+        p.error("单独观察时长需大于零。")
     if args.rounds < 1 or args.noise_seconds < 0 or args.output.exists():
         p.error("轮数需为正，时长不能为负，输出文件不能已存在。")
     import serial  # Available in the experiment computer's IDF environment.
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with serial.Serial(args.port, 115200, timeout=0.2) as device:
-        run(device, args.output, args.rounds, args.noise_seconds, args.continuous, args.series)
+        run(device, args.output, args.rounds, args.noise_seconds, args.continuous, args.series, args.noise_only)

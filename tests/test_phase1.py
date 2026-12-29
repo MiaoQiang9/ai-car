@@ -109,6 +109,23 @@ class PhaseOne(unittest.TestCase):
             with out.open(encoding="utf-8-sig") as f:
                 self.assertEqual([r["result"] for r in csv.DictReader(f)], ["correct"] * 5)
 
+    def test_noise_only_requires_fresh_wake(self):
+        for success in (True, False):
+            port = Mock()
+            type(port).in_waiting = property(lambda _, q=iter([4, 0]): next(q))
+            port.readline.side_effect = [b"SPEECH_READY", b"CMD 1 FORWARD", b"WAKE", b"WAKE"]
+            times = [0, 1, 2, 3, 302, 310, 311 if success else 331]
+            with tempfile.TemporaryDirectory() as d, patch("builtins.input") as prompt, patch("builtins.print"), \
+                    patch.object(a.time, "sleep"), patch.object(a.time, "monotonic", side_effect=times):
+                out = Path(d) / "noise.csv"
+                a.run(port, out, 10, 300, noise_only=True)
+                with out.open(encoding="utf-8-sig") as f:
+                    rows = list(csv.reader(f))[1:]
+                self.assertEqual(prompt.call_count, 2)
+                self.assertEqual(len(rows), 2)
+                self.assertEqual(rows[0], ["noise", "300", "{1: 1}", "observed"])
+                self.assertEqual(rows[1][-1], "verified" if success else "unverified")
+
     def test_extra_before_idle_preserves_scores_and_next_round(self):
         port = Mock()
         group = [b"WAKE", *[e.encode() for e in a.EVENTS]]
