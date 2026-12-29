@@ -80,6 +80,18 @@ idf.py -p COM7 flash monitor
 
 用完整 flash 写入分区表、应用和模型。看到 SPEECH_READY 后说“Hi 乐鑫”，看到 WAKE 后说“前进”，预期 CMD 1 FORWARD。每条口令单独唤醒，不接车。成功后保存环境版本，提交经验证的必要默认配置，不提交生成的 sdkconfig 和模型。
 
+### 在电脑上看串口输出
+
+烧录后直接看运行 `flash monitor` 的终端。已烧录 M2 时，在实验端 ESP-IDF 终端的 `firmware/speech` 目录运行 `idf.py -p COM7 monitor` 即可，替换为实际端口。若错过启动日志，按一次板上 RESET。以下是预期示例，省略其他日志。
+
+| 操作 | 终端新出现的行 |
+|---|---|
+| 等待模型就绪 | `SPEECH_READY` |
+| 说“Hi 乐鑫” | `WAKE` |
+| 看到 WAKE 立即说“前进” | `CMD 1 FORWARD` |
+
+每次唤醒有 6 秒识别窗口。一次只应出现一条与[口令表](../README.md)编号和英文都一致的 CMD。出现 TIMEOUT 表示超时，REJECT 表示未接受识别结果，均需重新唤醒。持续看到 AUDIO 时先核对是否仍在运行 M1。按 Ctrl+] 退出监视器。
+
 ## 4 · 引导式验收
 
 关闭串口监视器后切回仓库根目录，在含 pyserial 的 IDF Python 环境运行。先做每词一次的快速检查，再做完整测试。使用未占用的新文件名。
@@ -91,6 +103,8 @@ python tools/acceptance.py COM7 local/baseline.csv
 ```
 
 工具会提示复位、逐次说话，默认每词 10 次、最后 300 秒观察非指令触发。仅保存分类结果，CSV 位于忽略目录。correct 正确，wrong 错误，no_wake 未唤醒，miss 唤醒后无有效命令，duplicate 重复，unexpected 时序异常。出现重启、断线、异常时核查并重测。无输出不能证明设备在线。说完到结果的延迟需另行计时。
+
+例如屏幕显示 `WAKE → 前进` 是提示你现在说“前进”。随后看到 `correct ['WAKE', 1]` 才表示本轮匹配。工具将完整 CMD 行转换为编号后显示。
 
 ## 5 · Git 交接
 
