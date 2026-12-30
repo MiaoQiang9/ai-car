@@ -26,6 +26,15 @@ static int frame_samples;
 static int feed_samples;
 static atomic_bool failed;
 
+// Count audio samples, not elapsed UART or task time. No audio is retained.
+static unsigned segment;
+static uint64_t voice_samples;
+
+static unsigned voice_ms(void)
+{
+    return (unsigned)(voice_samples * 1000 / SAMPLE_HZ);
+}
+
 // Leave diagnostics visible instead of rebooting in a loop.
 static void halt(const char *why)
 {
@@ -61,29 +70,40 @@ static void detect_frame(session_t *session, voice_gate_t *gate, int16_t *frame)
     esp_mn_state_t state = mn->detect(net, frame);
     if (state == ESP_MN_STATE_DETECTING) return;
 
-    int id = 0;
+    // Snapshot candidates before clean() invalidates the decoder's result.
+    int ids[ESP_MN_RESULT_MAX_NUM], count = 0;
+    float scores[ESP_MN_RESULT_MAX_NUM];
     if (state == ESP_MN_STATE_DETECTED) {
         esp_mn_results_t *result = mn->get_results(net);
-        if (result && result->num > 0) id = result->command_id[0];
+        if (result) {
+            while (count < result->num && count < ESP_MN_RESULT_MAX_NUM) {
+                ids[count] = result->command_id[count];
+                scores[count] = result->prob[count];
+                count++;
+            }
+        }
     }
     mn->clean(net);
     if (atomic_load(&failed)) return;
     int64_t at = now_ms();
     // Decoder timeouts reset the model, not the independent idle timer.
     if (state != ESP_MN_STATE_DETECTED) return;
-    if (!voice_take(gate, at)) {
+    int id = count ? ids[0] : 0;
+    bool allowed = voice_take(gate, at);
+    if (!allowed) {
         printf("BLOCK NO_NEW_SPEECH %d\n", id);
-        return;
-    }
-    if (id == WAKE_ID) {
+    } else if (id == WAKE_ID) {
         session_wake(session, at);
         puts("WAKE");
-        return;
+    } else if (session->listening) {
+        const command_t *cmd = session_accept(session, id, at);
+        if (cmd) printf("CMD %d %s\n", cmd->id, cmd->code);
+        else puts(session->listening ? "REJECT" : "TIMEOUT");
     }
-    if (!session->listening) return;
-    const command_t *cmd = session_accept(session, id, at);
-    if (cmd) printf("CMD %d %s\n", cmd->id, cmd->code);
-    else puts(session->listening ? "REJECT" : "TIMEOUT");
+    printf("DIAG seg=%u ms=%u active=%d gate=%d n=%d",
+           segment, voice_ms(), gate->speaking, allowed, count);
+    for (int i = 0; i < count; i++) printf(" %d:%.5f", ids[i], scores[i]);
+    putchar('\n');
 }
 
 static void recognize(void)
@@ -101,7 +121,15 @@ static void recognize(void)
             r->data_size <= 0 || r->data_size % sizeof(int16_t))
             halt("AFE fetch or frame length");
         int remaining = r->data_size / sizeof(int16_t);
-        voice_update(&gate, r->vad_state == VAD_SPEECH, now_ms());
+        bool speech = r->vad_state == VAD_SPEECH;
+        if (speech && !gate.speaking) {
+            segment++;
+            voice_samples = 0;
+        }
+        if (speech) voice_samples += remaining;
+        if (!speech && gate.speaking)
+            printf("VAD_END seg=%u ms=%u\n", segment, voice_ms());
+        voice_update(&gate, speech, now_ms());
         const int16_t *src = r->data;
         while (remaining > 0) {
             int n = frame_samples - used;
