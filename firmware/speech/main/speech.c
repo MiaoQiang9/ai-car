@@ -89,8 +89,13 @@ static void detect_frame(session_t *session, voice_gate_t *gate, int16_t *frame)
     // Decoder timeouts reset the model, not the independent idle timer.
     if (state != ESP_MN_STATE_DETECTED) return;
     int id = count ? ids[0] : 0;
-    bool allowed = voice_take(gate, at);
-    if (!allowed) {
+    voice_kind_t kind = VOICE_OTHER;
+    if (session->listening && command_by_id(id))
+        kind = id == 5 ? VOICE_STOP : VOICE_MOVE;
+    voice_result_t result = voice_result(gate, at, kind);
+    if (result == VOICE_EARLY) {
+        printf("BLOCK EARLY_MOTION %d\n", id);
+    } else if (result == VOICE_BLOCK) {
         printf("BLOCK NO_NEW_SPEECH %d\n", id);
     } else if (id == WAKE_ID) {
         session_wake(session, at);
@@ -101,7 +106,7 @@ static void detect_frame(session_t *session, voice_gate_t *gate, int16_t *frame)
         else puts(session->listening ? "REJECT" : "TIMEOUT");
     }
     printf("DIAG seg=%u ms=%u active=%d gate=%d n=%d",
-           segment, voice_ms(), gate->speaking, allowed, count);
+           segment, voice_ms(), gate->speaking, result == VOICE_ALLOW, count);
     for (int i = 0; i < count; i++) printf(" %d:%.5f", ids[i], scores[i]);
     putchar('\n');
 }
