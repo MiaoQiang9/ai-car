@@ -128,8 +128,40 @@ def series_trial(port, plan, record, *, prompt=True):
     return True
 
 
-def run(port, output, rounds, noise_seconds, continuous=False, series=False, noise_only=False):
-    if series or noise_only:
+def wake_once_trial(port):
+    """One prompt, no retries. Keep monitoring a wake until automatic standby."""
+    while port.in_waiting:
+        if read_event(port) is not None:
+            raise RuntimeError("提示前有意外事件，请核对设备状态。")
+    print("请只说一遍“小车小车”，随后安静，不要补说。", flush=True)
+    deadline = time.monotonic() + 5
+    events = []
+    while time.monotonic() < deadline:
+        e = read_event(port)
+        if e is None:
+            continue
+        events.append(e)
+        if e == "WAKE" and len(events) == 1:
+            print("收到唤醒，保持安静，等待自动待机。", flush=True)
+            deadline = time.monotonic() + 13
+        elif e == "TIMEOUT" and events == ["WAKE", "TIMEOUT"]:
+            return events, "correct"
+        else:
+            return events, "unexpected"
+    if events:
+        return events, "unexpected"
+    # Do not credit a late response to the next prompt.
+    guard = time.monotonic() + 2
+    while time.monotonic() < guard:
+        e = read_event(port)
+        if e is not None:
+            return [e], "unexpected"
+    return [], "no_wake"
+
+
+def run(port, output, rounds, noise_seconds, continuous=False, series=False, noise_only=False,
+        wake_once=False):
+    if series or noise_only or wake_once:
         input("确认板端离线、未接车。按回车开始非指令观察，先不要说唤醒词。" if noise_only else
               "确认板端离线、未接车，距麦克风约半米。按一次回车，看到“请说”再开口。")
         print("正在复位开发板，请稍等……", flush=True)
@@ -139,7 +171,7 @@ def run(port, output, rounds, noise_seconds, continuous=False, series=False, noi
     else:
         input("确认板端已断网、未接车。回车后按一次板上的 RESET，等待 SPEECH_READY。")
     port.reset_input_buffer()
-    if series or noise_only:
+    if series or noise_only or wake_once:
         port.rts = False
     limit = time.monotonic() + 30
     while time.monotonic() < limit:
@@ -158,6 +190,20 @@ def run(port, output, rounds, noise_seconds, continuous=False, series=False, noi
         writer = csv.writer(f)
         writer.writerow(["trial", "expected", "events", "result"])
         f.flush()
+        if wake_once:
+            totals = Counter()
+            for i in range(1, rounds + 1):
+                print(f"第 {i}/{rounds} 轮")
+                events, result = wake_once_trial(port)
+                writer.writerow([i, "WAKE TIMEOUT", " ".join(map(str, events)), result])
+                f.flush()
+                totals[result] += 1
+                if result == "unexpected":
+                    print("出现异常事件或未按时待机，停止测试。", events)
+                    break
+                print("本轮通过" if result == "correct" else "未唤醒，已计入本轮。")
+            print("单次提示结果", dict(totals))
+            return
         if continuous:
             events, result = continuous_trial(port)
             writer.writerow([1, "WAKE 1 3 4 2 5 TIMEOUT", " ".join(map(str, events)), result])
@@ -241,6 +287,7 @@ if __name__ == "__main__":
     modes.add_argument("--continuous", action="store_true", help="单次唤醒连续五词及超时检查")
     modes.add_argument("--series", action="store_true", help="每轮唤醒一次，随机说五条口令")
     modes.add_argument("--noise-only", action="store_true", help="仅补测非指令观察及在线确认")
+    modes.add_argument("--wake-once", action="store_true", help="每轮只说一次唤醒词，不重试")
     p.add_argument("--rounds", type=int, default=10)
     p.add_argument("--noise-seconds", type=int, default=300)
     args = p.parse_args()
@@ -251,4 +298,5 @@ if __name__ == "__main__":
     import serial  # Available in the experiment computer's IDF environment.
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with serial.Serial(args.port, 115200, timeout=0.2) as device:
-        run(device, args.output, args.rounds, args.noise_seconds, args.continuous, args.series, args.noise_only)
+        run(device, args.output, args.rounds, args.noise_seconds, args.continuous, args.series,
+            args.noise_only, args.wake_once)

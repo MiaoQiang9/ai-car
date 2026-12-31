@@ -122,3 +122,15 @@ python tools/acceptance.py COM7 local/baseline.csv
 - seg 为最近一次语音活动段编号，ms 是该段截至当前累计的 VAD 语音帧时长。active=1 时尚未结束，按相同 seg 的 VAD_END 查看最终时长。静音中重复显示旧段不代表有新语音。提示到结果的时间不能代替口令结束到结果的延迟。
 
 b2792fb 起，BLOCK EARLY_MOTION 表示语音活动期间出现移动候选，或该段已限制为仅允许停止。复测时分别统计 CMD、提前拦截、未检测到新语音及超时。停止被误识别为移动、停止无输出都需单独记录。
+
+### 单次唤醒验收与分段日志
+
+新固件在车辆断开时运行。先单独完成非指令观察。用实测串口替换示例值，使用新文件名。
+
+```powershell
+python tools/acceptance.py COM7 local/wake-once.csv --wake-once --rounds 10
+```
+
+每轮提示后只说一遍“小车小车”，不补说。5 秒内未收到唤醒记为 no_wake，再留 2 秒检查迟到响应。收到 WAKE 后应保持安静直到 TIMEOUT。额外事件或未按时待机记为 unexpected 并中止。工具不分析发音次数，现场重复说的轮次需另标无效。无响应时复核串口在线情况。
+
+MN_START 记录新解码窗口与前缀字节数。MN_TIMEOUT 是模型超时，TIMEOUT 是会话待机。NO_MATCH 表示窗口结束或新语音开始时上段仍有未使用的许可，需结合 BLOCK 看原因。BLOCK ASLEEP 是待机时忽略的非唤醒候选。诊断信息不含音频。

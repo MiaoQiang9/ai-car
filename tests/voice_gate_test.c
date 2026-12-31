@@ -38,5 +38,13 @@ int main(void)
     voice_update(&g, true, 4000);
     voice_update(&g, false, 4100);
     if (voice_result(&g, 4200, VOICE_MOVE) != VOICE_ALLOW) return 15;
+    voice_update(&g, true, 5000);
+    if (voice_result(&g, 5000, VOICE_ASLEEP_COMMAND) != VOICE_IGNORE) return 16;
+    voice_update(&g, false, 5050);
+    if (voice_result(&g, 5100, VOICE_OTHER) != VOICE_ALLOW) return 17;
+    if (voice_result(&g, 5150, VOICE_MOVE) != VOICE_BLOCK) return 18;
+    voice_update(&g, true, 6000);
+    if (voice_result(&g, 6500, VOICE_ASLEEP_COMMAND) != VOICE_IGNORE) return 19;
+    if (voice_result(&g, 6601, VOICE_OTHER) != VOICE_BLOCK) return 20;
     return 0;
 }

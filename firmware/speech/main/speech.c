@@ -13,7 +13,7 @@
 #include "esp_mn_speech_commands.h"
 #include "model_path.h"
 #include "audio.h"
-#include "voice_gate.h"
+#include "decode_window.h"
 
 static const esp_afe_sr_iface_t *afe;
 static esp_afe_sr_data_t *front;
@@ -22,6 +22,8 @@ static model_iface_data_t *net;
 // Keep the wake phrase outside the five action IDs.
 enum { WAKE_ID = COMMAND_COUNT + 1 };
 #define WAKE_PINYIN "xiao che xiao che"
+// Trial setting for this phrase only. Keep the five action thresholds unchanged.
+#define WAKE_THRESHOLD 0.11f
 static int frame_samples;
 static int feed_samples;
 static atomic_bool failed;
@@ -60,13 +62,6 @@ static int64_t now_ms(void)
 
 static void detect_frame(session_t *session, voice_gate_t *gate, int16_t *frame)
 {
-    if (session->listening && !session_active(session, now_ms())) {
-        session->listening = false;
-        gate->pending = false;
-        mn->clean(net);
-        puts("TIMEOUT");
-        return;
-    }
     esp_mn_state_t state = mn->detect(net, frame);
     if (state == ESP_MN_STATE_DETECTING) return;
 
@@ -87,13 +82,20 @@ static void detect_frame(session_t *session, voice_gate_t *gate, int16_t *frame)
     if (atomic_load(&failed)) return;
     int64_t at = now_ms();
     // Decoder timeouts reset the model, not the independent idle timer.
-    if (state != ESP_MN_STATE_DETECTED) return;
+    if (state != ESP_MN_STATE_DETECTED) {
+        printf("MN_TIMEOUT seg=%u ms=%u active=%d\n", segment, voice_ms(), gate->speaking);
+        return;
+    }
     int id = count ? ids[0] : 0;
     voice_kind_t kind = VOICE_OTHER;
-    if (session->listening && command_by_id(id))
+    if (!session->listening && id != WAKE_ID)
+        kind = VOICE_ASLEEP_COMMAND;
+    else if (session->listening && command_by_id(id))
         kind = id == 5 ? VOICE_STOP : VOICE_MOVE;
     voice_result_t result = voice_result(gate, at, kind);
-    if (result == VOICE_EARLY) {
+    if (result == VOICE_IGNORE) {
+        printf("BLOCK ASLEEP %d\n", id);
+    } else if (result == VOICE_EARLY) {
         printf("BLOCK EARLY_MOTION %d\n", id);
     } else if (result == VOICE_BLOCK) {
         printf("BLOCK NO_NEW_SPEECH %d\n", id);
@@ -111,11 +113,29 @@ static void detect_frame(session_t *session, voice_gate_t *gate, int16_t *frame)
     putchar('\n');
 }
 
+// AFE chunks (including the prefix) can straddle MultiNet frames.
+static void feed_decoder(session_t *session, voice_gate_t *gate, int16_t *frame,
+                         int *used, const int16_t *src, int remaining)
+{
+    while (remaining > 0) {
+        int n = frame_samples - *used;
+        if (n > remaining) n = remaining;
+        memcpy(frame + *used, src, n * sizeof(*src));
+        src += n;
+        remaining -= n;
+        *used += n;
+        if (*used == frame_samples) {
+            detect_frame(session, gate, frame);
+            *used = 0;
+        }
+    }
+}
+
 static void recognize(void)
 {
     session_t session = {0};
     voice_gate_t gate = {0};
-    // With WakeNet off, AFE output and MultiNet input sizes can differ.
+    decode_window_t window = {0};
     int16_t *frame = calloc(frame_samples, sizeof(*frame));
     if (!frame) halt("MultiNet frame allocation");
     int used = 0;
@@ -125,29 +145,49 @@ static void recognize(void)
         if (!r || r->ret_value == ESP_FAIL || !r->data ||
             r->data_size <= 0 || r->data_size % sizeof(int16_t))
             halt("AFE fetch or frame length");
-        int remaining = r->data_size / sizeof(int16_t);
+
+        // The listening deadline must still run when no audio is decoded.
+        int64_t now = now_ms();
+        if (session.listening && !session_active(&session, now)) {
+            session.listening = false;
+            gate.pending = false;
+            used = 0;
+            mn->clean(net);
+            puts("TIMEOUT");
+        }
         bool speech = r->vad_state == VAD_SPEECH;
-        if (speech && !gate.speaking) {
+        decode_step_t step = decode_step(&window, speech, now);
+        if (step == DECODE_IDLE) continue;
+        bool onset = speech && !gate.speaking;
+        if (!speech && gate.speaking)
+            printf("VAD_END seg=%u ms=%u\n", segment, voice_ms());
+        if (step == DECODE_CLOSE || onset) {
+            if (gate.pending)
+                printf("NO_MATCH seg=%u ms=%u stop_only=%d\n", segment, voice_ms(), gate.stop_only);
+        }
+        if (step == DECODE_CLOSE) {
+            gate = (voice_gate_t){0};
+            used = 0;
+            mn->clean(net);
+            continue;
+        }
+        if (onset) {
             segment++;
             voice_samples = 0;
         }
-        if (speech) voice_samples += remaining;
-        if (!speech && gate.speaking)
-            printf("VAD_END seg=%u ms=%u\n", segment, voice_ms());
-        voice_update(&gate, speech, now_ms());
-        const int16_t *src = r->data;
-        while (remaining > 0) {
-            int n = frame_samples - used;
-            if (n > remaining) n = remaining;
-            memcpy(frame + used, src, n * sizeof(*src));
-            src += n;
-            remaining -= n;
-            used += n;
-            if (used == frame_samples) {
-                detect_frame(&session, &gate, frame);
-                used = 0;
-            }
+        int samples = r->data_size / sizeof(int16_t);
+        if (speech) voice_samples += samples;
+        voice_update(&gate, speech, now);
+        if (step == DECODE_START) {
+            // Restore the onset that AFE observed before declaring speech.
+            int bytes = r->vad_cache_size;
+            if (bytes < 0 || bytes % sizeof(int16_t) || (bytes && !r->vad_cache))
+                halt("AFE VAD prefix");
+            printf("MN_START seg=%u prefix_bytes=%d\n", segment, bytes);
+            if (bytes)
+                feed_decoder(&session, &gate, frame, &used, r->vad_cache, bytes / sizeof(int16_t));
         }
+        feed_decoder(&session, &gate, frame, &used, r->data, samples);
     }
     free(frame);
 }
@@ -167,6 +207,7 @@ static void init_models(void)
     cfg->vad_init = true;
     cfg->vad_min_speech_ms = 96;
     cfg->vad_min_noise_ms = 160;
+    cfg->vad_delay_ms = 128;
     cfg->wakenet_init = false;
     cfg->wakenet_model_name = NULL;
     cfg->memory_alloc_mode = AFE_MEMORY_ALLOC_MORE_PSRAM;
@@ -193,7 +234,11 @@ static void init_models(void)
         }
     }
     if (esp_mn_commands_add(WAKE_ID, WAKE_PINYIN) != ESP_OK) halt("wake phrase");
+    esp_mn_phrase_t *wake = esp_mn_commands_get_from_string(WAKE_PINYIN);
+    if (!wake || wake->command_id != WAKE_ID) halt("wake phrase lookup");
+    wake->threshold = WAKE_THRESHOLD;
     if (esp_mn_commands_update() != NULL) halt("command validation");
+    ESP_LOGI("speech", "wake phrase threshold requested=%.2f", WAKE_THRESHOLD);
     ESP_LOGI("speech", "wake=%s command=%s feed=%d frame=%d", WAKE_PINYIN, chinese,
              feed_samples, frame_samples);
 }

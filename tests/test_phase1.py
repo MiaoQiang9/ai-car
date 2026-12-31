@@ -10,6 +10,24 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class PhaseOne(unittest.TestCase):
+    def test_single_wake_requires_clean_standby(self):
+        port = Mock(in_waiting=0)
+        with patch("builtins.print"):
+            port.readline.side_effect = [b"WAKE", b"TIMEOUT"]
+            self.assertEqual(a.wake_once_trial(port)[1], "correct")
+            for bad in (b"WAKE", b"CMD 1 FORWARD", b"REJECT"):
+                port.readline.side_effect = [b"WAKE", bad]
+                self.assertEqual(a.wake_once_trial(port)[1], "unexpected")
+
+    def test_single_wake_miss_and_late_wake(self):
+        port = Mock(in_waiting=0)
+        with patch("builtins.print"), patch.object(a.time, "monotonic") as clock:
+            clock.side_effect = [0, 5, 5, 7]
+            self.assertEqual(a.wake_once_trial(port), ([], "no_wake"))
+            clock.side_effect = [0, 5, 5, 6]
+            port.readline.return_value = b"WAKE"
+            self.assertEqual(a.wake_once_trial(port), (["WAKE"], "unexpected"))
+
     def test_commands_match_c_and_docs(self):
         source = (ROOT / "firmware/common/core.c").read_text(encoding="utf8")
         pairs = re.findall(r'\{(\d+), "([A-Z]+)"', source)
